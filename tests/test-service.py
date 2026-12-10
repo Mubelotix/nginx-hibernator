@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import http.server
-import socketserver
+import signal
 import sys
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 18081
@@ -22,7 +22,9 @@ class ReadyHandler(http.server.SimpleHTTPRequestHandler):
         sys.stderr.write(f"[test-service] {format % args}\n")
 
 
-with socketserver.TCPServer(("", PORT), ReadyHandler) as httpd:
+signal.signal(signal.SIGTERM, lambda *_args: sys.exit(0))
+
+with http.server.HTTPServer(("", PORT), ReadyHandler) as httpd:
     print(f"{SERVICE_NAME} listening on port {PORT}")
     sys.stderr.flush()
     httpd.serve_forever()

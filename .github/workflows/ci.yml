@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  systemd-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Debian package
+        run: ./scripts/debian-build.sh
+
+      - name: Run systemd integration test suite
+        run: timeout 300 ./tests/systemd/run.sh
