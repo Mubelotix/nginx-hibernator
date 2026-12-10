@@ -7,3 +7,5 @@ We don't care about backward-compatibility between changes. However, please keep
 I'm a never-nester, so try avoiding high amounts of nested code blocks. I will tolerate until 3 levels. I have nothing against long functions though.
 
 I dislike the fully qualified rust syntax (like crate::log or hibernate::spawn_idle_monitor). Make sure to import stuff instead. Use a prelude for crate imports.
+
+I'm interested in having good coverage of features and edge cases using the systemd integration tests in ./tests/systemd/ (cases in ./tests/systemd/cases/, run with ./tests/systemd/run.sh). Keep them updated and add new cases when changing or adding features.
