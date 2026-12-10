@@ -1,5 +1,5 @@
-use crate::check::{ServiceMonitorConfig, REGISTERED_MONITORS};
 use crate::landing::DEFAULT_LANDING_DIR;
+use crate::prelude::*;
 use ngx::core::{NGX_CONF_ERROR, NGX_CONF_OK};
 use core::ffi::{c_char, c_void};
 use ngx::ffi::{
@@ -47,6 +47,9 @@ pub struct ModuleConfig {
     pub status_path: Option<String>,
     pub checkpoint_enabled: Option<bool>,
     pub checkpoint_bypass_rules: Option<Vec<Vec<CheckpointHeaderCondition>>>,
+    pub activity_check: Option<ActivityCheckSetting>,
+    pub activity_check_timeout_ms: Option<u64>,
+    pub activity_check_error_action: Option<ActivityCheckErrorAction>,
     pub eta_enabled: Option<bool>,
     pub history_file: Option<String>,
     pub history_samples_count: usize,
@@ -72,10 +75,46 @@ impl Default for ModuleConfig {
             status_path: None,
             checkpoint_enabled: None,
             checkpoint_bypass_rules: None,
+            activity_check: None,
+            activity_check_timeout_ms: None,
+            activity_check_error_action: None,
             eta_enabled: None,
             history_file: None,
             history_samples_count: 40,
             history_percentile: 95,
+        }
+    }
+}
+
+impl ModuleConfig {
+    pub fn monitor_config(&self, service_id: String, target_port: u16) -> ServiceMonitorConfig {
+        let activity_check = match &self.activity_check {
+            Some(ActivityCheckSetting::Enabled(target)) => Some(target.clone()),
+            _ => None,
+        };
+
+        ServiceMonitorConfig {
+            service_id,
+            mode: self.check_mode,
+            port: target_port,
+            endpoint: self.check_endpoint.clone(),
+            timeout_ms: self.check_timeout_ms,
+            up_check_interval_ms: self.up_check_interval_ms,
+            starting_check_interval_ms: self.starting_check_interval_ms,
+            down_check_interval_ms: self.down_check_interval_ms,
+            keep_alive_secs: self.keep_alive_secs,
+            activity_check,
+            activity_check_timeout_ms: self
+                .activity_check_timeout_ms
+                .unwrap_or(DEFAULT_ACTIVITY_CHECK_TIMEOUT_MS),
+            activity_check_error_action: self.activity_check_error_action.unwrap_or_default(),
+            history_file: if self.eta_enabled.unwrap_or(true) {
+                self.history_file.to_owned()
+            } else {
+                None
+            },
+            history_samples_count: self.history_samples_count,
+            history_percentile: self.history_percentile,
         }
     }
 }
@@ -138,6 +177,15 @@ impl http::Merge for ModuleConfig {
         if has_local_checkpoint_bypass_rules && self.checkpoint_enabled != Some(true) {
             return Err(MergeConfigError::NoValue);
         }
+        if self.activity_check.is_none() {
+            self.activity_check = prev.activity_check.clone();
+        }
+        if self.activity_check_timeout_ms.is_none() {
+            self.activity_check_timeout_ms = prev.activity_check_timeout_ms;
+        }
+        if self.activity_check_error_action.is_none() {
+            self.activity_check_error_action = prev.activity_check_error_action;
+        }
         if self.eta_enabled.is_none() {
             self.eta_enabled = prev.eta_enabled;
         }
@@ -158,26 +206,8 @@ impl http::Merge for ModuleConfig {
                     .service_name
                     .clone()
                     .unwrap_or_else(|| format!("{}:{}", target_port, self.check_endpoint));
-                map.insert(
-                    health_service_id.clone(),
-                        ServiceMonitorConfig {
-                        service_id: health_service_id,
-                        mode: self.check_mode,
-                        port: target_port,
-                        endpoint: self.check_endpoint.clone(),
-                        timeout_ms: self.check_timeout_ms,
-                        up_check_interval_ms: self.up_check_interval_ms,
-                        starting_check_interval_ms: self.starting_check_interval_ms,
-                        down_check_interval_ms: self.down_check_interval_ms,
-                        history_file: if self.eta_enabled.unwrap_or(true) {
-                            self.history_file.to_owned()
-                        } else {
-                            None
-                        },
-                        history_samples_count: self.history_samples_count,
-                        history_percentile: self.history_percentile,
-                    }
-                );
+                let monitor_config = self.monitor_config(health_service_id.clone(), target_port);
+                map.insert(health_service_id, monitor_config);
             }
         }
 
@@ -185,7 +215,7 @@ impl http::Merge for ModuleConfig {
     }
 }
 
-pub static mut NGX_HTTP_HIBERNATOR_COMMANDS: [ngx_command_t; 21] = [
+pub static mut NGX_HTTP_HIBERNATOR_COMMANDS: [ngx_command_t; 24] = [
     ngx_command_t {
         name: ngx_string!("hibernator_status_path"),
         type_: (NGX_HTTP_LOC_CONF | NGX_CONF_TAKE1) as ngx_uint_t,
@@ -342,6 +372,30 @@ pub static mut NGX_HTTP_HIBERNATOR_COMMANDS: [ngx_command_t; 21] = [
         name: ngx_string!("hibernator_eta"),
         type_: (NGX_HTTP_LOC_CONF | NGX_CONF_TAKE1) as ngx_uint_t,
         set: Some(set_eta_enable),
+        conf: NGX_HTTP_LOC_CONF_OFFSET,
+        offset: 0,
+        post: core::ptr::null_mut(),
+    },
+    ngx_command_t {
+        name: ngx_string!("hibernator_activity_check"),
+        type_: (NGX_HTTP_LOC_CONF | NGX_CONF_TAKE1) as ngx_uint_t,
+        set: Some(set_activity_check),
+        conf: NGX_HTTP_LOC_CONF_OFFSET,
+        offset: 0,
+        post: core::ptr::null_mut(),
+    },
+    ngx_command_t {
+        name: ngx_string!("hibernator_activity_check_timeout"),
+        type_: (NGX_HTTP_LOC_CONF | NGX_CONF_TAKE1) as ngx_uint_t,
+        set: Some(set_duration),
+        conf: NGX_HTTP_LOC_CONF_OFFSET,
+        offset: 0,
+        post: core::ptr::null_mut(),
+    },
+    ngx_command_t {
+        name: ngx_string!("hibernator_activity_check_on_error"),
+        type_: (NGX_HTTP_LOC_CONF | NGX_CONF_TAKE1) as ngx_uint_t,
+        set: Some(set_activity_check_on_error),
         conf: NGX_HTTP_LOC_CONF_OFFSET,
         offset: 0,
         post: core::ptr::null_mut(),
@@ -598,10 +652,27 @@ extern "C" fn set_duration(
     conf: *mut c_void,
 ) -> *mut c_char {
     let Ok(val) = arg1(cf) else {
-        return ngx::core::NGX_CONF_ERROR;
+        return NGX_CONF_ERROR;
     };
     let conf = unsafe { &mut *(conf as *mut ModuleConfig) };
     let name = unsafe { (*cmd).name.to_str() };
+    let value = if name == Ok("hibernator_keep_alive") {
+        parse_duration_secs(&val)
+    } else {
+        parse_duration_ms(&val)
+    };
+    let Some(value) = value else {
+        ngx_conf_log_error!(NGX_LOG_EMERG, cf, "invalid duration value");
+        return NGX_CONF_ERROR;
+    };
+    if name == Ok("hibernator_activity_check_timeout") {
+        if value == 0 {
+            ngx_conf_log_error!(NGX_LOG_EMERG, cf, "activity check timeout must be greater than 0");
+            return NGX_CONF_ERROR;
+        }
+        conf.activity_check_timeout_ms = Some(value);
+        return NGX_CONF_OK;
+    }
     let field = match name {
         Ok("hibernator_keep_alive") => &mut conf.keep_alive_secs,
         Ok("hibernator_start_timeout") => &mut conf.start_timeout_ms,
@@ -612,16 +683,45 @@ extern "C" fn set_duration(
         Ok("hibernator_down_check_interval") => &mut conf.down_check_interval_ms,
         _ => return NGX_CONF_ERROR,
     };
-    let value = if name == Ok("hibernator_keep_alive") {
-        parse_duration_secs(&val)
-    } else {
-        parse_duration_ms(&val)
-    };
-    let Some(value) = value else {
-        ngx_conf_log_error!(NGX_LOG_EMERG, cf, "invalid duration value");
+    *field = value;
+    NGX_CONF_OK
+}
+
+extern "C" fn set_activity_check(
+    cf: *mut ngx_conf_t,
+    _cmd: *mut ngx_command_t,
+    conf: *mut c_void,
+) -> *mut c_char {
+    let Ok(val) = arg1(cf) else {
         return NGX_CONF_ERROR;
     };
-    *field = value;
+    let conf = unsafe { &mut *(conf as *mut ModuleConfig) };
+    match parse_activity_check_setting(&val) {
+        Ok(setting) => {
+            conf.activity_check = Some(setting);
+            NGX_CONF_OK
+        }
+        Err(msg) => {
+            ngx_conf_log_error!(NGX_LOG_EMERG, cf, "{msg}");
+            NGX_CONF_ERROR
+        }
+    }
+}
+
+extern "C" fn set_activity_check_on_error(
+    cf: *mut ngx_conf_t,
+    _cmd: *mut ngx_command_t,
+    conf: *mut c_void,
+) -> *mut c_char {
+    let Ok(val) = arg1(cf) else {
+        return NGX_CONF_ERROR;
+    };
+    let conf = unsafe { &mut *(conf as *mut ModuleConfig) };
+    let Some(action) = parse_activity_check_error_action(&val) else {
+        ngx_conf_log_error!(NGX_LOG_EMERG, cf, "invalid value: use `stop` or `keep_alive`");
+        return NGX_CONF_ERROR;
+    };
+    conf.activity_check_error_action = Some(action);
     NGX_CONF_OK
 }
 

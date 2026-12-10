@@ -15,6 +15,7 @@ use crate::prelude::now_secs;
      pub last_check_ms: AtomicU64,
      pub last_activity_secs: AtomicU64,
      pub startup_start_time_ms: AtomicU64,
+     pub activity_probe_until_ms: AtomicU64,
  }
  
  impl SharedState {
@@ -25,6 +26,7 @@ use crate::prelude::now_secs;
              last_check_ms: AtomicU64::new(0),
              last_activity_secs: AtomicU64::new(now_secs()),
              startup_start_time_ms: AtomicU64::new(0),
+             activity_probe_until_ms: AtomicU64::new(0),
          }
      }
  }
@@ -86,12 +88,40 @@ impl SharedStateRef {
         unsafe { self.0.as_ref().last_activity_secs.store(value, Ordering::Release) }
     }
 
+    pub fn compare_exchange_last_activity_secs(self, current: u64, new: u64) -> bool {
+        unsafe {
+            self.0
+                .as_ref()
+                .last_activity_secs
+                .compare_exchange(current, new, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        }
+    }
+
     pub fn load_startup_start_time_ms(self) -> u64 {
         unsafe { self.0.as_ref().startup_start_time_ms.load(Ordering::Acquire) }
     }
 
     pub fn store_startup_start_time_ms(self, value: u64) {
         unsafe { self.0.as_ref().startup_start_time_ms.store(value, Ordering::Release) }
+    }
+
+    pub fn load_activity_probe_until_ms(self) -> u64 {
+        unsafe { self.0.as_ref().activity_probe_until_ms.load(Ordering::Acquire) }
+    }
+
+    pub fn store_activity_probe_until_ms(self, value: u64) {
+        unsafe { self.0.as_ref().activity_probe_until_ms.store(value, Ordering::Release) }
+    }
+
+    pub fn compare_exchange_activity_probe_until_ms(self, current: u64, new: u64) -> bool {
+        unsafe {
+            self.0
+                .as_ref()
+                .activity_probe_until_ms
+                .compare_exchange(current, new, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        }
     }
 }
 

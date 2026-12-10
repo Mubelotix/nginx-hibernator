@@ -73,6 +73,18 @@ http {
       # Default: 5m
       hibernator_keep_alive 5m;
 
+      # Optional inner-activity check before stopping an idle service.
+      # Supports unix:/path/to.sock, http://host[:port][/path], or off.
+      hibernator_activity_check unix:/run/hibernator-probes/my-app.sock;
+
+      # Max time allowed for the inner-activity check.
+      # Default: 5s
+      hibernator_activity_check_timeout 5s;
+
+      # Behavior when the inner-activity check fails, times out, or returns an unrecognized response.
+      # Options: stop (default) | keep_alive
+      hibernator_activity_check_on_error stop;
+
       # Max time to wait for startup before returning a 503 response.
       # Default: 5m
       hibernator_start_timeout 5m;
@@ -151,6 +163,57 @@ hibernator_checkpoint_bypass "X-Environment starts_with=trusted-" "X-Request con
 ```
 
 These rules are only allowed when checkpointing is enabled. Header names match case-insensitively; header values match case-sensitively.
+
+## Inner-Activity Checks
+
+When `hibernator_keep_alive` elapses with no incoming HTTP traffic, NGINX can query an optional `hibernator_activity_check` target before stopping the systemd service. Only one NGINX worker runs the probe at a time.
+
+If the service explicitly reports that it is busy, it stays running and its `hibernator_keep_alive` timer resets. If a new HTTP request arrives while a probe is in flight, the probe result is ignored. By default, unrecognized responses, timeouts, or probe errors still proceed with stopping the service (`hibernator_activity_check_on_error stop;`); set `hibernator_activity_check_on_error keep_alive;` to keep the service running and reset `hibernator_keep_alive` on probe errors instead.
+
+Two probe transports are supported:
+
+- **Unix socket (`unix:/path/to.sock`)**: NGINX connects, reads until EOF (up to 4 KiB), and keeps the service running if the trimmed output is `ACTIVE`. `IDLE` stops the service; anything else logs a probe error and follows `hibernator_activity_check_on_error`.
+- **HTTP endpoint (`http://host[:port][/path]`)**: NGINX sends a `GET` request directly to the target (bypassing NGINX so the probe never resets traffic timers or wakes the service) and keeps the service running on `409 Conflict`. `204 No Content` stops the service; any other status (including `200`, redirects, or errors) logs a probe error and follows `hibernator_activity_check_on_error`.
+
+### Systemd Socket-Activated Scripts
+
+For self-hosted applications that are unaware of `nginx-hibernator`, you can use systemd socket activation (`Accept=yes`) so systemd spawns a check script on demand under the application's own user and credentials—without exposing API tokens or database permissions to NGINX:
+
+```ini
+# /etc/systemd/system/hibernator-probe-myapp.socket
+[Unit]
+Description=Hibernator inner-activity probe socket for my-app
+
+[Socket]
+ListenStream=/run/hibernator-probes/my-app.sock
+SocketUser=myapp
+SocketGroup=www-data
+SocketMode=0660
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
+```
+
+```ini
+# /etc/systemd/system/hibernator-probe-myapp@.service
+[Unit]
+Description=Hibernator inner-activity probe for my-app
+
+[Service]
+Type=oneshot
+User=myapp
+EnvironmentFile=-/etc/myapp/hibernator.env
+TimeoutStartSec=5s
+ExecStart=/usr/local/bin/my-app-activity-check
+StandardOutput=socket
+StandardError=journal
+```
+
+```nginx
+hibernator_activity_check unix:/run/hibernator-probes/my-app.sock;
+hibernator_activity_check_timeout 5s;
+```
 
 ## Development
 

@@ -32,6 +32,8 @@ impl ServiceHealthState {
     }
 }
 
+pub const DEFAULT_ACTIVITY_CHECK_TIMEOUT_MS: u64 = 5_000;
+
 pub struct ServiceRuntime {
     pub service_id: String,
     pub keep_alive_secs: AtomicU64,
@@ -44,6 +46,9 @@ pub struct ServiceRuntime {
     pub starting_check_interval_ms: AtomicU64,
     pub down_check_interval_ms: AtomicU64,
     pub endpoint: Mutex<String>,
+    pub activity_check: Mutex<Option<ActivityCheckTarget>>,
+    pub activity_check_timeout_ms: AtomicU64,
+    pub activity_check_error_action: AtomicU8,
     pub shared: SharedStateRef,
     pub state_change_notify: Notify,
 
@@ -66,6 +71,9 @@ impl ServiceRuntime {
             starting_check_interval_ms: AtomicU64::new(100),
             down_check_interval_ms: AtomicU64::new(60_000),
             endpoint: Mutex::new("/ready".to_owned()),
+            activity_check: Mutex::new(None),
+            activity_check_timeout_ms: AtomicU64::new(DEFAULT_ACTIVITY_CHECK_TIMEOUT_MS),
+            activity_check_error_action: AtomicU8::new(0),
             shared: shared_state,
             state_change_notify: Notify::new(),
             eta_enabled: AtomicBool::new(true),
@@ -74,6 +82,34 @@ impl ServiceRuntime {
             history_percentile: std::sync::atomic::AtomicUsize::new(95),
             health_monitor_started: AtomicBool::new(false),
         }
+    }
+
+    pub fn activity_check(&self) -> Option<ActivityCheckTarget> {
+        self.activity_check
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub fn set_activity_check(&self, target: Option<ActivityCheckTarget>) {
+        if let Ok(mut guard) = self.activity_check.lock() {
+            *guard = target;
+        }
+    }
+
+    pub fn activity_check_error_action(&self) -> ActivityCheckErrorAction {
+        match self.activity_check_error_action.load(Ordering::Relaxed) {
+            1 => ActivityCheckErrorAction::KeepAlive,
+            _ => ActivityCheckErrorAction::Stop,
+        }
+    }
+
+    pub fn set_activity_check_error_action(&self, action: ActivityCheckErrorAction) {
+        let code = match action {
+            ActivityCheckErrorAction::Stop => 0,
+            ActivityCheckErrorAction::KeepAlive => 1,
+        };
+        self.activity_check_error_action.store(code, Ordering::Relaxed);
     }
 
     pub fn state(&self) -> ServiceHealthState {

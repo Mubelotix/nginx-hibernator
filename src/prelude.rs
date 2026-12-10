@@ -4,6 +4,11 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) use crate::activity::{
+    check_activity, parse_activity_check_error_action, parse_activity_check_setting,
+    ActivityCheckErrorAction, ActivityCheckOutcome, ActivityCheckSetting, ActivityCheckTarget,
+};
+pub(crate) use crate::check::{ServiceMonitorConfig, REGISTERED_MONITORS};
 pub(crate) use crate::config::ServiceCheckMode;
 pub(crate) use crate::hibernate::spawn_idle_monitor;
 pub(crate) use crate::history::SERVICE_HISTORY;
@@ -12,7 +17,8 @@ pub(crate) use crate::status::serve_status;
 pub(crate) use crate::runtime::spawn_future_on_runtime;
 pub(crate) use crate::service::{request_service_action, ControllerAction};
 pub(crate) use crate::state::{
-    runtime_for, ServiceHealthState, ServiceRuntime,
+    runtime_for, ServiceHealthState, ServiceRuntime, SharedStateRef,
+    DEFAULT_ACTIVITY_CHECK_TIMEOUT_MS,
 };
 pub(crate) use ngx::http::Request;
 

@@ -31,6 +31,7 @@ macro_rules! elog {
     };
 }
 
+mod activity;
 mod check;
 mod checkpoint;
 mod config;
@@ -55,8 +56,6 @@ use hibernate::touch_activity;
 use landing::{is_landing_prefixed_uri, serve_landing_page, serve_landing_prefixed_asset};
 use service::initiate_service_start;
 use prelude::*;
-
-use crate::check::REGISTERED_MONITORS;
 
 pub(crate) struct Module;
 
@@ -153,23 +152,8 @@ impl HibernatorRequestHandler {
             );
         };
 
-        ensure_service_health_monitor(
-            &health_service_id,
-            conf.check_mode,
-            target_port,
-            &conf.check_endpoint,
-            conf.check_timeout_ms,
-            conf.up_check_interval_ms,
-            conf.starting_check_interval_ms,
-            conf.down_check_interval_ms,
-            if conf.eta_enabled.unwrap_or(true) {
-                conf.history_file.as_deref()
-            } else {
-                None
-            },
-            conf.history_samples_count,
-            conf.history_percentile,
-        );
+        let monitor_config = conf.monitor_config(health_service_id.clone(), target_port);
+        ensure_service_health_monitor(&monitor_config);
 
         // Request routing must stay fast and non-blocking: use only cached state here.
         // Do not add synchronous health checks on this path.

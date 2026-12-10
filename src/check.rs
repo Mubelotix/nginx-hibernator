@@ -22,54 +22,56 @@ pub struct ServiceMonitorConfig {
     pub up_check_interval_ms: u64,
     pub starting_check_interval_ms: u64,
     pub down_check_interval_ms: u64,
+    pub keep_alive_secs: u64,
+    pub activity_check: Option<ActivityCheckTarget>,
+    pub activity_check_timeout_ms: u64,
+    pub activity_check_error_action: ActivityCheckErrorAction,
     pub history_file: Option<String>,
     pub history_samples_count: usize,
     pub history_percentile: usize,
 }
 
-pub fn ensure_service_health_monitor(
-    service_id: &str,
-    mode: ServiceCheckMode,
-    port: u16,
-    endpoint: &str,
-    timeout_ms: u64,
-    up_check_interval_ms: u64,
-    starting_check_interval_ms: u64,
-    down_check_interval_ms: u64,
-    history_file: Option<&str>,
-    history_samples_count: usize,
-    history_percentile: usize,
-) {
-    let runtime = runtime_for(service_id);
-    runtime.mode.store(mode_to_u8(mode), Ordering::Relaxed);
-    runtime.port.store(port, Ordering::Relaxed);
+pub fn ensure_service_health_monitor(config: &ServiceMonitorConfig) {
+    let runtime = runtime_for(&config.service_id);
+    runtime
+        .mode
+        .store(mode_to_u8(config.mode), Ordering::Relaxed);
+    runtime.port.store(config.port, Ordering::Relaxed);
     runtime
         .timeout_ms
-        .store(timeout_ms.max(1), Ordering::Relaxed);
+        .store(config.timeout_ms.max(1), Ordering::Relaxed);
     runtime
         .up_check_interval_ms
-        .store(up_check_interval_ms.max(1), Ordering::Relaxed);
+        .store(config.up_check_interval_ms.max(1), Ordering::Relaxed);
     runtime
         .starting_check_interval_ms
-        .store(starting_check_interval_ms.max(1), Ordering::Relaxed);
+        .store(config.starting_check_interval_ms.max(1), Ordering::Relaxed);
     runtime
         .down_check_interval_ms
-        .store(down_check_interval_ms.max(1), Ordering::Relaxed);
+        .store(config.down_check_interval_ms.max(1), Ordering::Relaxed);
+    runtime
+        .keep_alive_secs
+        .store(config.keep_alive_secs, Ordering::Relaxed);
+    runtime.set_activity_check(config.activity_check.clone());
+    runtime
+        .activity_check_timeout_ms
+        .store(config.activity_check_timeout_ms.max(1), Ordering::Relaxed);
+    runtime.set_activity_check_error_action(config.activity_check_error_action);
 
     runtime
         .history_samples_count
-        .store(history_samples_count, Ordering::Relaxed);
+        .store(config.history_samples_count, Ordering::Relaxed);
     runtime
         .history_percentile
-        .store(history_percentile, Ordering::Relaxed);
+        .store(config.history_percentile, Ordering::Relaxed);
 
     if let Ok(mut hf) = runtime.history_file.lock() {
-        *hf = history_file.map(|s| s.to_string());
+        *hf = config.history_file.clone();
     }
 
     if let Ok(mut ep) = runtime.endpoint.lock() {
         ep.clear();
-        ep.push_str(endpoint);
+        ep.push_str(&config.endpoint);
     }
     runtime.fetch_eta();
 
@@ -142,19 +144,7 @@ pub fn start_registered_service_health_monitors() {
     };
 
     for cfg in configs {
-        ensure_service_health_monitor(
-            &cfg.service_id,
-            cfg.mode,
-            cfg.port,
-            &cfg.endpoint,
-            cfg.timeout_ms,
-            cfg.up_check_interval_ms,
-            cfg.starting_check_interval_ms,
-            cfg.down_check_interval_ms,
-            cfg.history_file.as_deref(),
-            cfg.history_samples_count,
-            cfg.history_percentile,
-        );
+        ensure_service_health_monitor(&cfg);
     }
 }
 
